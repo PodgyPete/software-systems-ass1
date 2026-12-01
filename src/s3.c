@@ -115,9 +115,9 @@ void run_cd(char *args[], int argsc, char lwd[]){
 }
 
 int is_pipe(char line[]){
-        int i = 0;
-    //ignore leading space and tabs..? 
-    while (line[i] == ' ' || line[i] == '\t'){
+    int i = 0;
+    
+    while (!line[i] == '|'){
         i++;
     }
     if (line[i] == '|' && line[i+1] == ' '){
@@ -141,9 +141,97 @@ void pipe_tokenizer(char line[], char *commands[], int *commandsc){
 }
 
 void run_pipe(char *commands[], int commandsc){
+    int fd[2];
+    int prev_fd[2];
+    char *args[MAX_ARGS];
+    int argsc;
+
+    for(int i = 0; i < commandsc - 1; i++){
+        //fd[0] read fd[1] write
+        if(!pipe(fd)){
+            pid_t pid = fork();
+            if(pid == 0){
+                if(i == 0){
+                    //first command output to write end of pipe
+                    dup2(fd[1], STDOUT_FILENO);
+                    close(fd[0]);
+                    close(fd[1]);
+                }
+                else if(i < commandsc - 1){
+                    //middle commands input changed to read end of previous pipe
+                    dup2(prev_fd[0], STDIN_FILENO);
+                    //output to write end of pipe
+                    dup2(fd[1], STDOUT_FILENO);
+                    close(prev_fd[0]);
+                    close(prev_fd[1]);
+                    close(fd[0]);
+                    close(fd[1]);
+                }
+
+                if(command_with_redirection(commands[i])){
+                    parse_command(commands[i], args, &argsc);
+                    for(int j = 0; j < argsc; j++){
+                        if (strcmp(args[j], "<") == 0){
+                            //input redirected
+                            child_with_input_redirection(args, j);
+                        }
+                        if (strcmp(args[j], ">") == 0 || strcmp(args[j], ">>") == 0){
+                            //output redirected
+                            child_with_output_redirection(args, j);
+                        }
+                    }
+                    exit(1);
+                }
+                else {
+                    parse_command(commands[i], args, &argsc);
+                    child(args);
+                }
+            }
+            else if(pid > 0){
+                if(i > 0){
+                    close(prev_fd[0]);
+                    close(prev_fd[1]);
+                }
+            }
+        }
+        memcpy(prev_fd, fd, sizeof(prev_fd));
+    }
+
+    //dont need to make a pipe for final command
+    //final command input to read end of previous pipe
     pid_t pid = fork();
     if(pid == 0){
-        dup2
+        dup2(prev_fd[0], STDIN_FILENO);
+        //output untouched
+        close(prev_fd[0]);
+        close(prev_fd[1]);
+        if(command_with_redirection(commands[commandsc - 1])){
+            parse_command(commands[commandsc - 1], args, &argsc);
+            for(int j = 0; j < argsc; j++){
+                if (strcmp(args[j], "<") == 0){
+                    //input redirected
+                    child_with_input_redirection(args, j);
+                }
+                if (strcmp(args[j], ">") == 0 || strcmp(args[j], ">>") == 0){
+                    //output redirected
+                    child_with_output_redirection(args, j);
+                }
+            }
+            exit(1);
+        }
+        else {
+            parse_command(commands[commandsc - 1], args, &argsc);
+            child(args);
+        }
+    }
+    else if(pid > 0){
+        close(prev_fd[0]);
+        close(prev_fd[1]);
+    }
+
+    //wait for each command to finish
+    for(int i = 0; i < commandsc; i++){
+        wait(NULL);
     }
 }
 
@@ -252,7 +340,7 @@ void launch_program(char *args[], int argsc)
         child(args);
     }
     else{
-        //wait 
+        wait(NULL);
     }
 }
 
@@ -285,7 +373,11 @@ void launch_program_with_redirection(char *args[], int argsc) {
         exit(1);
     }
     else{
-        //wait 
+        WAIT(NULL);
     }
 }
 
+// TODO
+// add a redirection function to not repeat code
+//update main
+// test
