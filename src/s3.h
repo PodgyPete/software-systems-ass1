@@ -35,15 +35,20 @@ static inline void reap()
 }
 
 ///Shell I/O and related functions (add more as appropriate)
-void read_command_line(char line[], char lwd[]);
+void run_command(char line[], char *args[], int argsc, char lwd[]);
+void read_command_line(char line[]);
 void construct_shell_prompt(char shell_prompt[]);
 void parse_command(char line[], char *args[], int *argsc);
-int command_with_redirection(char line[]);
+int is_redirection(char line[]);
+void redirection(char *args[], int argsc);
 void init_lwd(char lwd[]);
 int is_cd(char line[]);
 void run_cd(char *args[], int argsc, char lwd[]);
 int is_pipe(char line[]);
+void pipe_tokenizer(char line[], char *commands[], int *commandsc);
 void run_pipe(char *commands[], int commandsc);
+int is_batch(char line[]);
+void batch_tokenizer(char line[], char *commands[], int *commandsc);
 
 
 

@@ -13,7 +13,7 @@ void construct_shell_prompt(char shell_prompt[])
 }
 
 ///Prints a shell prompt and reads input from the user
-void read_command_line(char line[], char lwd[])
+void read_command_line(char line[])
 {
     char shell_prompt[MAX_PROMPT_LEN];
     construct_shell_prompt(shell_prompt);
@@ -115,16 +115,14 @@ void run_cd(char *args[], int argsc, char lwd[]){
 }
 
 int is_pipe(char line[]){
-    int i = 0;
-    
-    while (!line[i] == '|'){
-        i++;
-    }
-    if (line[i] == '|' && line[i+1] == ' '){
-        return 1;
+    for(int i = 0; line[i] != '\0'; i++){
+        if ((line[i] == '|')){
+            return 1;
+        }
     }
     return 0;
 }
+
 
 void pipe_tokenizer(char line[], char *commands[], int *commandsc){
     //in style of parse command
@@ -168,19 +166,9 @@ void run_pipe(char *commands[], int commandsc){
                     close(fd[1]);
                 }
 
-                if(command_with_redirection(commands[i])){
+                if(is_redirection(commands[i])){
                     parse_command(commands[i], args, &argsc);
-                    for(int j = 0; j < argsc; j++){
-                        if (strcmp(args[j], "<") == 0){
-                            //input redirected
-                            child_with_input_redirection(args, j);
-                        }
-                        if (strcmp(args[j], ">") == 0 || strcmp(args[j], ">>") == 0){
-                            //output redirected
-                            child_with_output_redirection(args, j);
-                        }
-                    }
-                    exit(1);
+                    redirection(args, argsc);
                 }
                 else {
                     parse_command(commands[i], args, &argsc);
@@ -192,9 +180,9 @@ void run_pipe(char *commands[], int commandsc){
                     close(prev_fd[0]);
                     close(prev_fd[1]);
                 }
+                memcpy(prev_fd, fd, sizeof(prev_fd));
             }
         }
-        memcpy(prev_fd, fd, sizeof(prev_fd));
     }
 
     //dont need to make a pipe for final command
@@ -205,19 +193,9 @@ void run_pipe(char *commands[], int commandsc){
         //output untouched
         close(prev_fd[0]);
         close(prev_fd[1]);
-        if(command_with_redirection(commands[commandsc - 1])){
+        if(is_redirection(commands[commandsc - 1])){
             parse_command(commands[commandsc - 1], args, &argsc);
-            for(int j = 0; j < argsc; j++){
-                if (strcmp(args[j], "<") == 0){
-                    //input redirected
-                    child_with_input_redirection(args, j);
-                }
-                if (strcmp(args[j], ">") == 0 || strcmp(args[j], ">>") == 0){
-                    //output redirected
-                    child_with_output_redirection(args, j);
-                }
-            }
-            exit(1);
+            redirection(args, argsc);
         }
         else {
             parse_command(commands[commandsc - 1], args, &argsc);
@@ -235,14 +213,51 @@ void run_pipe(char *commands[], int commandsc){
     }
 }
 
+int is_batch(char line[]){
+    for(int i = 0; line[i] != '\0'; i++){
+        if (line[i] == ';'){
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void batch_tokenizer(char line[], char *commands[], int *commandsc){
+    //in style of parse command
+
+    char *token = strtok(line, ";");
+    *commandsc = 0;
+    while (token != NULL && *commandsc < MAX_ARGS - 1)
+    {
+        commands[(*commandsc)++] = token;
+        token = strtok(NULL, ";");
+    }
+    
+    commands[*commandsc] = NULL; //args must be null terminated
+}
+
 //return one if contains redirection
-int command_with_redirection(char line[]){
+int is_redirection(char line[]){
     for(int i = 0; line[i] != '\0'; i++){
         if ((line[i] == '<') || (line[i] == '>')){
             return 1;
         }
     }
     return 0;
+}
+
+void redirection(char *args[], int argsc){
+    for(int i = 0; i < argsc ; i++){
+        if (strcmp(args[i], "<") == 0){
+            //input redirected
+            child_with_input_redirection(args, i);
+        }
+        if (strcmp(args[i], ">") == 0|| strcmp(args[i], ">>") == 0){
+            //output redirected
+            child_with_output_redirection(args, i);
+        }
+    }
+    exit(1);
 }
 
 ///Launch related functions
@@ -260,6 +275,9 @@ void child(char *args[])
 }
 
 void child_with_input_redirection(char *args[], int index){
+    if (args[index + 1] == NULL){
+        perror("no file provided");
+    }
     int fd = open(args[index + 1], O_RDONLY);
     if (fd < 0){
         perror("file not found/ not opened");
@@ -281,6 +299,9 @@ void child_with_input_redirection(char *args[], int index){
 }
 
 void child_with_output_redirection(char *args[], int index){
+    if (args[index + 1] == NULL){
+        perror("no file provided");
+    }
     int fd;
     if (strcmp(args[index], ">>") == 0){
         fd = open(args[index + 1], O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -360,24 +381,40 @@ void launch_program_with_redirection(char *args[], int argsc) {
         perror("fork failed");
     }
     else if (pid == 0){
-        for(int i = 0; i < argsc ; i++){
-            if (strcmp(args[i], "<") == 0){
-                //input redirected
-                child_with_input_redirection(args, i);
-            }
-            if (strcmp(args[i], ">") == 0|| strcmp(args[i], ">>") == 0){
-                //output redirected
-                child_with_output_redirection(args, i);
-            }
-        }
-        exit(1);
+        redirection(args, argsc);
     }
     else{
-        WAIT(NULL);
+        wait(NULL);
+    }
+}
+
+void run_command(char line[], char *args[], int argsc, char lwd[]){
+    if(is_pipe(line)){
+        char *commands[MAX_ARGS];
+        int commandsc = 0;
+
+        pipe_tokenizer(line, commands, &commandsc);
+        run_pipe(commands, commandsc);
+    }
+    else if(is_cd(line)){///Implement this function
+        parse_command(line, args, &argsc);
+        run_cd(args, argsc, lwd); ///Implement this function
+    }
+    else if(is_redirection(line)){
+        ///Command with redirection
+        parse_command(line, args, &argsc);
+        launch_program_with_redirection(args, argsc);
+        reap();
+    }
+    else ///Basic command
+    {
+        parse_command(line, args, &argsc);
+        launch_program(args, argsc);
+        reap();
     }
 }
 
 // TODO
-// add a redirection function to not repeat code
+// add a redirection function to not repeat code x 
 //update main
 // test
