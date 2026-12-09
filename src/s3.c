@@ -414,7 +414,3 @@ void run_command(char line[], char *args[], int argsc, char lwd[]){
     }
 }
 
-// TODO
-// add a redirection function to not repeat code x 
-//update main
-// test
