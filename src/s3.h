@@ -10,6 +10,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <limits.h>
 
 ///Constants for array sizes, defined for clarity and code readability
 #define MAX_LINE 1024
@@ -34,21 +35,32 @@ static inline void reap()
     wait(NULL);
 }
 
+//path to s3 binary for run_subshell
+extern char s3_path[PATH_MAX];
+
 ///Shell I/O and related functions (add more as appropriate)
-void run_command(char line[], char *args[], int argsc, char lwd[]);
-void read_command_line(char line[]);
 void construct_shell_prompt(char shell_prompt[]);
+void read_command_line(char line[]);
 void parse_command(char line[], char *args[], int *argsc);
-int is_redirection(char line[]);
-void redirection(char *args[], int argsc);
+
 void init_lwd(char lwd[]);
+
 int is_cd(char line[]);
 void run_cd(char *args[], int argsc, char lwd[]);
-int is_pipe(char line[]);
-void pipe_tokenizer(char line[], char *commands[], int *commandsc);
+
+int is_redirection(char line[]);
+void run_redirection(char *args[], int argsc);
+
+int is_x(char line[], char ch);
+void x_tokenizer(char line[], char *commands[], int *commandsc, char ch);
+
 void run_pipe(char *commands[], int commandsc);
-int is_batch(char line[]);
-void batch_tokenizer(char line[], char *commands[], int *commandsc);
+
+int is_subshell(char line[]);
+char *subshell_tokenizer(char line[]);
+void run_subshell(char line[], char s3_path[]);
+
+void run_command(char line[], char *args[], int argsc, char lwd[]);
 
 
 

@@ -1,6 +1,5 @@
 #include "s3.h"
 
-///Simple for now, but will be expanded in a following section
 void construct_shell_prompt(char shell_prompt[])
 {
     char cwd[MAX_PROMPT_LEN - 10];
@@ -12,7 +11,6 @@ void construct_shell_prompt(char shell_prompt[])
     }
 }
 
-///Prints a shell prompt and reads input from the user
 void read_command_line(char line[])
 {
     char shell_prompt[MAX_PROMPT_LEN];
@@ -31,12 +29,6 @@ void read_command_line(char line[])
 
 void parse_command(char line[], char *args[], int *argsc)
 {
-    ///Implements simple tokenization (space delimited)
-    ///Note: strtok puts '\0' (null) characters within the existing storage, 
-    ///to split it into logical cstrings.
-    ///There is no dynamic allocation.
-
-    ///See the man page of strtok(...)
     char *token = strtok(line, " ");
     *argsc = 0;
     while (token != NULL && *argsc < MAX_ARGS - 1)
@@ -56,7 +48,7 @@ void init_lwd(char lwd[]){
 
 int is_cd(char line[]){
     int i = 0;
-    //ignore leading space and tabs..? 
+    //ignore leading empty
     while (line[i] == ' ' || line[i] == '\t'){
         i++;
     }
@@ -114,28 +106,41 @@ void run_cd(char *args[], int argsc, char lwd[]){
     }
 }
 
-int is_pipe(char line[]){
+int is_x(char line[], char ch){
+    int depth = 0;
     for(int i = 0; line[i] != '\0'; i++){
-        if ((line[i] == '|')){
+        if(line[i] == '('){
+            depth++;
+        }
+        else if(line[i] == ')'){
+            depth--;
+        }
+        else if ((line[i] == ch && depth == 0)){
             return 1;
         }
     }
     return 0;
 }
 
-
-void pipe_tokenizer(char line[], char *commands[], int *commandsc){
-    //in style of parse command
-
-    char *token = strtok(line, "|");
+void x_tokenizer(char line[], char *commands[], int *commandsc, char ch){
     *commandsc = 0;
-    while (token != NULL && *commandsc < MAX_ARGS - 1)
-    {
-        commands[(*commandsc)++] = token;
-        token = strtok(NULL, "|");
+    char *start = &line[0];
+    int depth = 0;
+    for(int i = 0; line[i] != '\0'; i++){
+        if(line[i] == '('){
+            depth++;
+        }
+        else if(line[i] == ')'){
+            depth--;
+        }
+        else if(depth == 0 && line[i] == ch){
+            line[i] = '\0';
+            commands[(*commandsc)++] = start;//store prev start
+            start = &line[i+1];//current start, added next
+        }
     }
-    
-    commands[*commandsc] = NULL; //args must be null terminated
+    commands[(*commandsc)++] = start; 
+    commands[(*commandsc)] = NULL;
 }
 
 void run_pipe(char *commands[], int commandsc){
@@ -165,10 +170,13 @@ void run_pipe(char *commands[], int commandsc){
                     close(fd[0]);
                     close(fd[1]);
                 }
-
-                if(is_redirection(commands[i])){
+                if(is_subshell(commands[i])){
+                    run_subshell(commands[i], s3_path);
+                    exit(0);
+                }
+                else if(is_redirection(commands[i])){
                     parse_command(commands[i], args, &argsc);
-                    redirection(args, argsc);
+                    run_redirection(args, argsc);
                 }
                 else {
                     parse_command(commands[i], args, &argsc);
@@ -193,9 +201,13 @@ void run_pipe(char *commands[], int commandsc){
         //output untouched
         close(prev_fd[0]);
         close(prev_fd[1]);
-        if(is_redirection(commands[commandsc - 1])){
+        if(is_subshell(commands[commandsc - 1])){
+            run_subshell(commands[commandsc - 1], s3_path);
+            exit(0);
+        }
+        else if(is_redirection(commands[commandsc - 1])){
             parse_command(commands[commandsc - 1], args, &argsc);
-            redirection(args, argsc);
+            run_redirection(args, argsc);
         }
         else {
             parse_command(commands[commandsc - 1], args, &argsc);
@@ -213,27 +225,65 @@ void run_pipe(char *commands[], int commandsc){
     }
 }
 
-int is_batch(char line[]){
-    for(int i = 0; line[i] != '\0'; i++){
-        if (line[i] == ';'){
-            return 1;
-        }
+int is_subshell(char line[]){
+    //skip leading empty
+    int i = 0;
+    while (line[i] == ' ' || line[i] == '\t'){
+        i++;
     }
+    if (line[i] != '('){
+        return 0;
+    }
+    //skip trailing empty
+    int x = strlen(line) - 1;
+    while (x > i && (line[x] == ' ' || line[x] == '\t')){
+        x--;
+    }
+    if (line[x] == ')'){
+        return 1;
+    }
+
     return 0;
 }
-
-void batch_tokenizer(char line[], char *commands[], int *commandsc){
-    //in style of parse command
-
-    char *token = strtok(line, ";");
-    *commandsc = 0;
-    while (token != NULL && *commandsc < MAX_ARGS - 1)
-    {
-        commands[(*commandsc)++] = token;
-        token = strtok(NULL, ";");
+// returns pointer to command after (. replaces ) with \0
+char *subshell_tokenizer(char line[]){
+    char *cmdp = NULL;
+    for(int i = 0; i < strlen(line); i++){
+        if(line[i] == '('){
+            //start of command
+            cmdp = &line[i+1];
+            break;
+        }
     }
-    
-    commands[*commandsc] = NULL; //args must be null terminated
+    for(int i = strlen(line) - 1; i >= 0; i--){
+        if(line[i] == ')'){
+            //end of command
+            line[i] = '\0';
+            break;
+        }
+    }
+    return cmdp;
+}
+
+void run_subshell(char line[], char s3_path[]){
+    char *argv[3];
+    argv[0] = "./s3";
+    argv[1] = subshell_tokenizer(line);
+    argv[2] = NULL;
+
+    pid_t pid = fork();
+    if (pid < 0){
+        perror("subshell fork failed");
+    }
+    else if(pid == 0){
+        if(execvp(s3_path, argv) < 0){
+            perror("failed");
+            exit(1);
+        }
+    }
+    else{
+        wait(NULL);
+    }
 }
 
 //return one if contains redirection
@@ -246,7 +296,7 @@ int is_redirection(char line[]){
     return 0;
 }
 
-void redirection(char *args[], int argsc){
+void run_redirection(char *args[], int argsc){
     for(int i = 0; i < argsc ; i++){
         if (strcmp(args[i], "<") == 0){
             //input redirected
@@ -263,11 +313,6 @@ void redirection(char *args[], int argsc){
 ///Launch related functions
 void child(char *args[])
 {
-    ///Implement this function:
-    
-    ///Use execvp to load the binary 
-    ///of the command specified in args[ARG_PROGNAME].
-    ///For reference, see the code in lecture 3.
     if (execvp(args[ARG_PROGNAME], args) == -1){
         perror("execvp failed");
         exit(1);
@@ -276,7 +321,8 @@ void child(char *args[])
 
 void child_with_input_redirection(char *args[], int index){
     if (args[index + 1] == NULL){
-        perror("no file provided");
+        fprintf(stderr, "no file\n");
+        exit(1);
     }
     int fd = open(args[index + 1], O_RDONLY);
     if (fd < 0){
@@ -300,7 +346,8 @@ void child_with_input_redirection(char *args[], int index){
 
 void child_with_output_redirection(char *args[], int index){
     if (args[index + 1] == NULL){
-        perror("no file provided");
+        fprintf(stderr, "no file\n");
+        exit(1);
     }
     int fd;
     if (strcmp(args[index], ">>") == 0){
@@ -331,18 +378,6 @@ void child_with_output_redirection(char *args[], int index){
 
 void launch_program(char *args[], int argsc)
 {
-    ///Implement this function:
-    
-    ///fork() a child process.
-    ///In the child part of the code,
-    ///call child(args, argv)
-    ///For reference, see the code in lecture 2.
-
-    ///Handle the 'exit' command;
-    ///so that the shell, not the child process,
-    ///exits.
-
-    //check for empty command
     if (argsc == 0 || args[ARG_PROGNAME] == NULL){
         return;
     }
@@ -381,7 +416,7 @@ void launch_program_with_redirection(char *args[], int argsc) {
         perror("fork failed");
     }
     else if (pid == 0){
-        redirection(args, argsc);
+        run_redirection(args, argsc);
     }
     else{
         wait(NULL);
@@ -389,28 +424,36 @@ void launch_program_with_redirection(char *args[], int argsc) {
 }
 
 void run_command(char line[], char *args[], int argsc, char lwd[]){
-    if(is_pipe(line)){
+    if(is_x(line, ';')){
         char *commands[MAX_ARGS];
         int commandsc = 0;
 
-        pipe_tokenizer(line, commands, &commandsc);
+        x_tokenizer(line, commands, &commandsc, ';');
+        for(int i = 0; i < commandsc; i++){
+            run_command(commands[i], args, argsc, lwd);
+        }
+    }
+    else if(is_x(line, '|')){
+        char *commands[MAX_ARGS];
+        int commandsc = 0;
+
+        x_tokenizer(line, commands, &commandsc, '|');
         run_pipe(commands, commandsc);
     }
-    else if(is_cd(line)){///Implement this function
+    else if(is_subshell(line)){
+        run_subshell(line, s3_path);
+    }
+    else if(is_cd(line)){
         parse_command(line, args, &argsc);
-        run_cd(args, argsc, lwd); ///Implement this function
+        run_cd(args, argsc, lwd);
     }
     else if(is_redirection(line)){
-        ///Command with redirection
         parse_command(line, args, &argsc);
         launch_program_with_redirection(args, argsc);
-        reap();
     }
-    else ///Basic command
+    else
     {
         parse_command(line, args, &argsc);
         launch_program(args, argsc);
-        reap();
     }
 }
-
